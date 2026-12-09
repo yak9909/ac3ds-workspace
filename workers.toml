@@ -5,7 +5,7 @@ model = "opus-5.5"
 
 [limits]
 max_parallel = 3            # 上限
-stop_at_used_percent = 80   # 5時間枠の使用率がこれ以上なら新しい依頼を出さない
+stop_at_used_percent = 90   # 5時間枠の使用率がこれ以上なら新しい依頼を出さない
 legacy_work_share = 0.3     # 旧記録の作業（再解析・消化）に使う利用枠の上限
 retry_max = 3
 max_budget_usd = 5          # Claude のワーカー1回の起動の費用の上限。超えると止めて、続きを頼める
