@@ -168,6 +168,9 @@ def cpp_syntax(code: str) -> str:
     code = re.sub(r"\b__(?:fastcall|cdecl|stdcall|thiscall|bitmask)\b", "", code)
     code = re.sub(r"\b(?:uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t)\b",
                   lambda m: "std::" + m.group() if code[max(0, m.start()-5):m.start()] != "std::" else m.group(), code)
+    # IDA の大きさだけの型（_BYTE・_WORD・_DWORD）は符号なしの整数にする。
+    code = re.sub(r"\b_(BYTE|WORD|DWORD)\b",
+                  lambda m: {"BYTE": "std::uint8_t", "WORD": "std::uint16_t", "DWORD": "std::uint32_t"}[m.group(1)], code)
     return code
 
 
