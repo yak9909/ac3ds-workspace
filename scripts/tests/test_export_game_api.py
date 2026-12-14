@@ -265,6 +265,10 @@ class ExportGameApiTests(unittest.TestCase):
         self.assertEqual(api.cpp_syntax("int __fastcall(signed __int8 a, unsigned __int64 *b)"),
                          "int (std::int8_t a, std::uint64_t *b)")
         self.assertEqual(api.cpp_syntax("signed char c; my__int8 d;"), "signed char c; my__int8 d;")
+        # IDA の大きさだけの型は符号なしの整数。名前の一部は変えない。
+        self.assertEqual(api.cpp_syntax("void (_BYTE *a, _WORD b, _DWORD *c)"),
+                         "void (std::uint8_t *a, std::uint16_t b, std::uint32_t *c)")
+        self.assertEqual(api.cpp_syntax("int my_DWORD; _DWORDS x;"), "int my_DWORD; _DWORDS x;")
 
     def test_ida_integers_in_types_and_prototypes_are_cpp(self):
         (self.symbols / "types/ints.h").write_text(
