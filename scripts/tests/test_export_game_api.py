@@ -81,6 +81,18 @@ class ExportGameApiTests(unittest.TestCase):
         self.assertNotIn("symbols\\sample", content)
         self.assertTrue(stderr.write.called)
 
+    def test_value_member_type_is_placed_first_even_if_defined_later(self):
+        # IDA の書き出しが値で持つ型を後ろに置いても、先に出す。ポインタだけの参照は元の順のまま。
+        (self.symbols / "types" / "local_types.h").write_text(
+            "struct Leaf;\nstruct Node;\nstruct Other;\n"
+            "// type: Node\nstruct Node { Leaf leaf[2]; Other *other; };\n"
+            "// type: Other\nstruct Other { int x; };\n"
+            "// type: Leaf\nstruct Leaf { unsigned __int16 value; Node *back; };\n", encoding="utf-8")
+        with patch("sys.stderr"):
+            content = api.generate(self.repo).read_text(encoding="utf-8")
+        self.assertLess(content.index("struct Leaf {"), content.index("struct Node {"))
+        self.assertLess(content.index("struct Node {"), content.index("struct Other {"))
+
     def test_cpp_keyword_argument_names(self):
         self.assertIn("this", api.CPP_KEYWORDS)
         for before, after in [
