@@ -27,7 +27,7 @@ MAX_SIZE = 1024 * 1024
 TEXT_EXT = {".md", ".toml", ".py", ".yml", ".yaml", ".json", ".txt", ".ps1", ".csv", ".h"}
 # この試験の IDA 形式の入力例だけを識別する。内容が変われば通常どおり検出する。
 TEST_FIXTURE_DECOMP = ("scripts/tests/test_export_game_api.py",
-                       "疑似C:b6c4d770b5b220e4dbc9e00eef0d3b25a6ef5566685acecbb8ca4daf4fba0171")
+                       "疑似C:fef1fafa1f4768c104eba0c18c73e75b15689a52a1aa1613b35192fd6226675f")
 
 
 def check_outgoing(text: str) -> list:
