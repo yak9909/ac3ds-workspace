@@ -259,9 +259,37 @@ def selected_types(definitions: dict[str, str], kinds: dict[str, str], requested
         for dependency in dependencies(definitions[current], all_names, current) - needed:
             needed.add(dependency)
             pending.append(dependency)
-    # ポインタによる循環参照には前方宣言を用い、定義は元ファイルの依存順を保つ。
-    order = [name for name in definitions if name in needed]
+    # ポインタによる循環参照には前方宣言を用い、定義は元ファイルの順を保つ。ただし値で持つ型（欄・配列）は
+    # 元ファイルで後ろにあっても先に出す（IDA の書き出しは値で持つ型を後ろに置くことがある）。
+    order: list[str] = []
+    placed: set[str] = set()
+    visiting: set[str] = set()
+
+    def place(name: str) -> None:
+        if name in placed or name in visiting:
+            return
+        visiting.add(name)
+        for dependency in sorted(value_dependencies(definitions[name], needed, name),
+                                 key=list(definitions).index):
+            place(dependency)
+        visiting.discard(name)
+        placed.add(name)
+        order.append(name)
+
+    for name in definitions:
+        if name in needed:
+            place(name)
     return order
+
+
+def value_dependencies(code: str, names: set[str], self_name: str) -> set[str]:
+    """値で持つ（ポインタ・参照でない）型の名前。注釈は見ない。"""
+    code = re.sub(r"//[^\n]*", "", code)
+    found = set()
+    for name in dependencies(code, names, self_name):
+        if re.search(r"\b" + re.escape(name) + r"\b\s*[A-Za-z_\[]", code):
+            found.add(name)
+    return found
 
 
 def address(row: dict[str, str]) -> str:
