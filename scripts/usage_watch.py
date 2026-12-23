@@ -263,6 +263,25 @@ def record_claude_usage(state, line):
         return {"claude": claude}
 
     update_usage(state, updates)
+    share_claude_usage(used, reset)
+
+
+def share_claude_usage(used, reset):
+    """実測をアカウント共通の見張りの記録にも書く。記録を更新するのは対話の画面だけなので、司令塔が待っている間は古いままになり、
+    ワーカーへの中断の指示が遅れる（2026-12-24 に 93% のはずが 97% になった）。書けなくても作業は止めない。"""
+    path = shared_usage_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return
+        data.update(five_hour_used_percent=float(used), updated=int(time.time()))
+        if reset is not None:
+            data["resets_at"] = float(reset)
+        tmp = path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        pass
 
 
 GUARD_INTERVAL_SEC = 60  # 見張りの間隔（試験では差し替える）

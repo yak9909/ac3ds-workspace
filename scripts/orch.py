@@ -1117,12 +1117,14 @@ def ignore_reason(a) -> str:
 
 
 def cmd_dispatch(a) -> int:
-    precheck = read_precheck(a.precheck)  # 空なら、Git にも GitHub にも触る前に止める
+    precheck = read_precheck(a.precheck) if a.precheck else ""  # 渡したのに空なら、Git にも GitHub にも触る前に止める
     ignore = ignore_reason(a)
     ignored: list[str] = []  # 理由を付けて無視した制限（台帳に残す）
     c = Ctx()
-    usage_watch.collect(c.root)
     role = need_repo(c, a.repo).get("role", "analysis")
+    if not precheck and role != "analysis":  # 解析のワーカーは自分で引く。派生は、記録 ID を書けないので司令塔が選んで渡す
+        raise OrchError("派生リポジトリの依頼には --precheck が要る。kb.py search と addr で引いた語・番地と結果を書く")
+    usage_watch.collect(c.root)
     wks = c.workers.get("workers", {})
     if a.worker not in wks:
         raise OrchError("workers.toml に無いワーカー: %s（%s）" % (a.worker, ", ".join(wks)))
@@ -1214,7 +1216,7 @@ def cmd_dispatch(a) -> int:
         evidence=(c.root / "_local" / "evidence" / ("%s-%d" % (a.repo, a.issue))).as_posix(),
         idb_line=("、IDB の作業用コピー %s" % idb["path"]) if idb else "",
         materials=sec.get("関係する資料", "").strip() or "なし",
-        precheck=precheck + ("\n\n" + auto if auto else ""),
+        precheck=(precheck or "なし") + ("\n\n" + auto if auto else ""),
         tools_line=("- 道具: %s" % tools) if tools else "")
     out = task_file(c, "dispatch", a.repo, a.issue)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1658,15 +1660,16 @@ def worker_agent(c: Ctx, repo: str) -> str:
 
 
 def run_claude(c: Ctx, cmd: list[str], cwd: Path, prompt: str, log: Path) -> usage_watch.GuardRun:
-    """claude を起動し、終わるまで待つ。ログは逐次書き、利用枠の実測は usage.json へ残す（見張りはそれを読む）。
-    閾値以上なら止める。試験ではこの関数を差し替える。"""
+    """claude を起動し、終わるまで待つ。ログは逐次書き、利用枠の実測は usage.json へ残す。
+    利用枠では強制的に止めない。閾値に達したら、アカウント共通の usage-guard のフックがワーカーへ中断の指示を届ける
+    （2026-12-24 利用者の指示）。試験ではこの関数を差し替える。"""
     with log.open("w", encoding="utf-8", newline="\n") as f:
         def on_line(line):
             f.write(line)
             f.flush()
             usage_watch.record_claude_usage(c.state, line)
         return usage_watch.run_with_guard(cmd, input_text=prompt, cwd=str(cwd), env=claude_env(c), root=c.root,
-                                          provider="claude", on_line=on_line)
+                                          provider="claude", usage=lambda: None, on_line=on_line)
 
 
 def last_claude_result(jsonl: str) -> dict | None:
@@ -2758,7 +2761,7 @@ def main(argv=None) -> int:
     s.add_argument("--worker", required=True)
     s.add_argument("--effort")
     s.add_argument("--idb", action="store_true")
-    s.add_argument("--precheck", required=True)
+    s.add_argument("--precheck", help="派生リポジトリでは必須。引いた既存の知見。解析では、知っている手がかりがある時だけ")
     s.add_argument("--tools")
     s.add_argument("--ignore-limit", metavar="理由", help="推奨並列数・5時間枠の制限を、理由を付けて無視する（台帳に残す）")
     s = add("save", cmd_save)

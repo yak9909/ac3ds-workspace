@@ -4,8 +4,8 @@
 model = "opus-5.5"
 
 [limits]
-max_parallel = 3            # 上限
-stop_at_used_percent = 90   # 5時間枠の使用率がこれ以上なら新しい依頼を出さない
+max_parallel = 5            # 上限（2026-12-24 利用者の依頼で、解析 5 件を同時に動かす）
+stop_at_used_percent = 93   # 5時間枠の使用率がこれ以上なら新しい依頼を出さない（2026-12-24 利用者の指示）
 legacy_work_share = 0.3     # 旧記録の作業（再解析・消化）に使う利用枠の上限
 retry_max = 3
 max_budget_usd = 5          # Claude のワーカー1回の起動の費用の上限。超えると止めて、続きを頼める
@@ -36,6 +36,12 @@ provider = "claude"
 default_effort = "high"
 roles = ["design"]
 note = "2026-10-19〜。利用者の指定で、gohan の UI のデザインを担当。利用枠を多く使う"
+
+[workers."opus-5.6"]
+provider = "claude"
+default_effort = "high"
+roles = ["analysis", "design"]
+note = "2026-12-24〜。利用者の指定で、チートを作るための解析 5 件を担当"
 
 [workers."gpt-6.1-sol"]
 provider = "codex"

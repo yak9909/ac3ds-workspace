@@ -467,3 +467,25 @@ def test_five_hour_percent_failure_is_none(tmp_path, monkeypatch):
         raise PermissionError("読めない")
     monkeypatch.setattr(usage_watch, "collect", fail)
     assert usage_watch.five_hour_percent(tmp_path, "codex") is None
+
+def test_claude_worker_is_never_killed_by_usage(tmp_path, monkeypatch):
+    # 閾値を超えていても、Claude のワーカーは止めない（中断の指示は usage-guard のフックが届ける）
+    monkeypatch.setattr(usage_watch, "GUARD_INTERVAL_SEC", 0.1)
+    monkeypatch.setattr(usage_watch, "five_hour_percent", lambda *a, **k: 100)
+    monkeypatch.setattr(orch, "claude_env", lambda c: None)
+    c = SimpleNamespace(root=tmp_path, state=tmp_path)
+    r = orch.run_claude(c, [sys.executable, "-c", "import time; time.sleep(1); print('done')"], tmp_path, "", tmp_path / "log.jsonl")
+    assert not r.stopped and r.returncode == 0 and "done" in r.stdout
+
+
+def test_worker_usage_reaches_the_shared_guard(tmp_path, shared_dir):
+    line = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1798064400,
+                       "rateLimitType": "five_hour", "utilization": 0.93,
+                       "unifiedWindows": {"five_hour": {"utilization": 0.93, "resetsAt": 1798064400}}}})
+    usage_watch.record_claude_usage(tmp_path, line)
+    assert not shared_dir.exists()  # 見張りを使っていない環境では作らない
+    write_json(shared_dir, {"five_hour_used_percent": 61, "weekly_used_percent": 73, "resets_at": 1, "updated": 1})
+    usage_watch.record_claude_usage(tmp_path, line)
+    data = json.loads(shared_dir.read_text(encoding="utf-8"))
+    assert data["five_hour_used_percent"] == 93 and data["resets_at"] == 1798064400 and data["updated"] > 1
+    assert data["weekly_used_percent"] == 73  # ほかの欄は残す

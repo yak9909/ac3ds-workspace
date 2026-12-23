@@ -231,17 +231,25 @@ def test_dispatch(env):
     idb = Path(t["idb"]["path"])
     assert idb.read_bytes() == b"fake" and "work" in idb.parts
     text = (ws / "_local" / "orchestrator" / "dispatch" / "5.md").read_text(encoding="utf-8")
-    assert "ある関数を調べる" in text and str(idb) in text and "事前に引いた既存の知見: kb.py search" in text
+    assert "ある関数を調べる" in text and str(idb) in text and "未解析とは限らない）: kb.py search" in text
     # 再試行は作業ツリーを再利用して試行回数が増える
     assert dispatch(env) == 0
     assert tasks(ws)["ac3ds-re#5"]["attempts"] == 2
 
 
-def test_dispatch_requires_precheck_option(env, capsys):
+def test_analysis_dispatch_works_without_precheck(env):
+    # 解析の知見はワーカーが自分で引く。手がかりは、ある時だけ渡す
+    ws, _, _ = env
+    assert run("dispatch", "5", "--worker", "sonnet-5.5") == 0
+    text = (ws / "_local" / "orchestrator" / "dispatch" / "5.md").read_text(encoding="utf-8")
+    assert "既存の知見: 自分で引く" in text and "未解析とは限らない）: なし" in text
+
+
+def test_derived_dispatch_requires_precheck(env, capsys):
     ws, fake, _ = env
-    with pytest.raises(SystemExit):
-        run("dispatch", "5", "--worker", "sonnet-5.5")
-    assert "--precheck" in capsys.readouterr().err
+    add_derived_repo(ws)
+    assert run("dispatch", "--repo", "gohan", "5", "--worker", "sonnet-5.5") == 1
+    assert "--precheck が要る" in capsys.readouterr().err
     assert not fake.calls and not (ws / "_local" / "state" / "tasks.json").exists()
 
 
@@ -913,10 +921,10 @@ def test_claude_refused_over_limit_for_codex_worker_and_without_session(env, mon
     message.write_text("続き\n", encoding="utf-8")
     assert run("claude", "5", "--resume", "--message-file", str(message)) == 1  # 続ける相手が無い
     assert run("claude", "5", "--resume") == 1  # 伝える事が無い
-    monkeypatch.setattr(orch.capacity, "read_provider_usage", lambda *_: {"five_hour_used_percent": 85})
+    monkeypatch.setattr(orch.capacity, "read_provider_usage", lambda *_: {"five_hour_used_percent": 99})
     assert run("claude", "5") == 1  # 上限以上では起動しない
     assert not fc.calls
-    assert "85" in capsys.readouterr().err
+    assert "99" in capsys.readouterr().err
 
 
 def review_message(ws):
@@ -978,9 +986,9 @@ def test_review_stopped_error_and_limit_save_no_report(env, monkeypatch, capsys)
     use_claude(monkeypatch, ws, claude_jsonl("上限です", is_error=True, subtype="error_during_execution"))
     assert run("review", "5", "--effort", "high", "--message-file", review_message(ws)) == 1 and not report.exists()
     fc = use_claude(monkeypatch, ws, claude_jsonl("x"))
-    monkeypatch.setattr(orch.capacity, "read_provider_usage", lambda *_: {"five_hour_used_percent": 85})
+    monkeypatch.setattr(orch.capacity, "read_provider_usage", lambda *_: {"five_hour_used_percent": 99})
     assert run("review", "5", "--effort", "high", "--message-file", review_message(ws)) == 1 and not fc.calls
-    assert "85" in capsys.readouterr().err
+    assert "99" in capsys.readouterr().err
 
 
 def test_review_warns_when_files_change_and_dry_run_prints_only(env, monkeypatch, capsys):
