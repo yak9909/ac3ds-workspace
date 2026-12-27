@@ -29,7 +29,7 @@ description: 司令塔がワーカーに作業を依頼するとき・再試行�
 
 1. `python scripts/orch.py dispatch <Issue> --worker dot` で準備する。派生では各コマンドに `--repo <名前>` を付ける。分担する項目の識別子と作業内容の対応は、Issue の対象欄か `--precheck` の資料に書く。
 2. `workspace.local.toml` の `dot_sender` に既存の `dot_once.ps1` の絶対パスを設定する。空いている Dot チャットを開き、例として `python scripts/orch.py dot <Issue> --task-id drop --task-id fruit --task-id card --send` で一度だけ送る。送信時は窓が手前に出てクリップボードを使う。手渡しする場合だけ `--send` を省く。送信する `request.md` は依頼の一文、重要規則、識別子、パスだけとし、詳細と報告手順は同じ試行の `work.md` に置く。識別子の省略時は初回はリポジトリ名と Issue 番号、再開時は前回の一覧を使う。
-3. 送信後は [司令塔のワーカー手順](../orchestrate/SKILL.md#ワーカーに依頼する場合) に従う。再開時は `dot <Issue> --wait --timeout 0` で届いた結果だけ回収する。終了コード 3 は未完了。送信が不確かな場合は `--status` とチャットで確かめるまで再送しない。中断する場合は Dot と配下の停止を確認してから `--cancel` する。続きは `dot <Issue> --resume --message-file <補足> --send` で新しい試行を送る。分担が変わる場合は新しい識別子をすべて指定する。
+3. 送信を確認したら、同じターンで `python scripts/orch.py dot <Issue> --wait --timeout 43200` をバックグラウンドで実行し、コマンドの終了を待つ。完了ファイルが届くと自動で回収される。終了コード 3 は時間切れなので、依頼を再送せず待機だけを繰り返す。中断後の再開時は `--status` で未回収かを確かめ、待機を重複させない。回収後は [司令塔のワーカー手順](../orchestrate/SKILL.md#ワーカーに依頼する場合) に戻る。送信が不確かな場合は `--status` とチャットで確かめるまで再送しない。中断する場合は Dot と配下の停止を確認してから `--cancel` する。続きは `dot <Issue> --resume --message-file <補足> --send` で新しい試行を送る。分担が変わる場合は新しい識別子をすべて指定する。
 4. 分担内容と成果物を照合し、[orchestrate のワーカー手順](../orchestrate/SKILL.md#ワーカーに依頼する場合) に戻る。分担できなかった場合は理由を確認する。
 
 ### codex-bridge のワーカー
