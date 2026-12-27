@@ -201,8 +201,21 @@ WebChat は ChatGPT の Web 画面で、利用者が手で操作します。台�
 
 - 公開する内容は対象の `AGENTS.md`、ワーカーの資料の扱いは 6 節を参照してください。
 - ゲームの関数や型の宣言は `scripts/export_game_api.py` が symbols から生成します。
-- 実機に渡す gohan は `make DEV=1` の開発版で、置き場所は `gohan/out/gohan.3gx` の 1 つだけです。
 - gohan の設計は、利用者の了承を得た文書がまだありません。今ある下書きは、移植の調査の時に見直しの案として利用者に見せます。
+
+### gohan の実機確認
+
+ビルドと検証を終え、利用者に実機確認を頼む段階で、司令塔が報告前に FTP 転送用のターミナルを新しい窓で開きます。
+
+1. `make DEV=1` で作った確認対象の開発版が `gohan/out/gohan.3gx` にあり、同じビルドの `gohan.elf` が隣にあることを確認します。作業ツリーでビルドした場合は両方をここに配置し、元のファイルと照合します。
+2. 作業場のルートで次を実行します。転送を開始する最後の Enter は利用者が押します。
+
+   ```powershell
+   $script = (Resolve-Path -LiteralPath '_local/tools/deploy-3gx.ps1').Path
+   Start-Process -FilePath wt.exe -ArgumentList '-w','new','pwsh','-NoProfile','-File',"`"$script`""
+   ```
+
+3. 新しい窓の起動を確認し、対象の版、作成時刻、バイト数と試す項目を利用者に伝えます。
 
 ## 14. 利用者の承認が必要な操作
 
