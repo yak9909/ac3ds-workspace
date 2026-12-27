@@ -1063,7 +1063,7 @@ def read_precheck(path: str) -> str:
         raise OrchError("事前確認の結果が UTF-8 で読めない: %s" % path) from e
     if not text:
         raise OrchError("事前確認の結果が空（ファイルが無い、または空白だけ: %s）。"
-                        "kb.py search と addr で引いた語・番地と結果を書く" % path)
+                        "手がかりがなければ --precheck を省く" % path)
     return text
 
 
@@ -1122,8 +1122,6 @@ def cmd_dispatch(a) -> int:
     ignored: list[str] = []  # 理由を付けて無視した制限（台帳に残す）
     c = Ctx()
     role = need_repo(c, a.repo).get("role", "analysis")
-    if not precheck and role != "analysis":  # 解析のワーカーは自分で引く。派生は、記録 ID を書けないので司令塔が選んで渡す
-        raise OrchError("派生リポジトリの依頼には --precheck が要る。kb.py search と addr で引いた語・番地と結果を書く")
     usage_watch.collect(c.root)
     wks = c.workers.get("workers", {})
     if a.worker not in wks:
@@ -1199,7 +1197,7 @@ def cmd_dispatch(a) -> int:
         idb = {"build": build, "path": str(dest)}
     sync_skills.sync_location(wt)
     (wt / ".task").mkdir(exist_ok=True)
-    tpl = c.root / "templates" / ("dispatch-derived.md" if role == "derived" else "dispatch.md")
+    tpl = c.root / "templates" / "dispatch.md"
     goal = sec.get("目的と完了条件", "").strip() or issue.get("title", "")
     if sec.get("対象"):
         goal += "\n  対象: " + sec["対象"].strip()
@@ -1212,7 +1210,8 @@ def cmd_dispatch(a) -> int:
     tools = "、".join(x for x in (a.tools, export_line) if x)
     auto = auto_addr_section(c, issue.get("body") or "", precheck)
     text = tpl.read_text(encoding="utf-8").format(
-        repo=a.repo, goal=goal, worktree=str(wt),
+        repo=a.repo, goal=goal, worktree=str(wt), workspace=c.root.as_posix(),
+        role="派生" if role == "derived" else "解析",
         evidence=(c.root / "_local" / "evidence" / ("%s-%d" % (a.repo, a.issue))).as_posix(),
         idb_line=("、IDB の作業用コピー %s" % idb["path"]) if idb else "",
         materials=sec.get("関係する資料", "").strip() or "なし",
@@ -1593,9 +1592,8 @@ CLAUDE_DENIED_TOOLS = ("Agent", "Task", "ListAgents", "SendMessage", "SendToProj
                        "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification",
                        "EnterWorktree", "ExitWorktree", "DesignSync")
 REVIEW_WORKER = "opus-5.5"  # 深い検証の役のモデル（.claude/agents/reviewer.md の model と同じ）
-# 作業ツリーの親の CLAUDE.md の「メインのセッションなら司令塔」を、ワーカーが自分の事と読まないようにする。
 CLAUDE_WORKER_ROLE = """このセッションは、司令塔が CLI から起動したワーカーです。あなたは司令塔ではありません。
-CLAUDE.md の「メインのセッションなら、あなたは司令塔です」と、スキル orchestrate・dispatch・evaluate・finalize・wrapup は、このセッションには当てはまりません。依頼文のとおりに、自分で作業をしてください。AGENTS.md の「ワーカーとして呼ばれた場合」の規則に従ってください。
+依頼文と担当する役の定義に従ってください。
 長くかかる試験やビルドは run_in_background で起動し、終わるまでターンを終えて待ってください。終わると完了の知らせで続きが始まります。最後の返答を、司令塔が報告として受け取ります。"""
 # ワーカーに渡す道具（--tools）。IDA の作業では MCP の道具を探せるよう ToolSearch を足す。
 CLAUDE_TOOLS = ("Read", "Edit", "Write", "Grep", "Glob", "Bash", "PowerShell")
@@ -1624,7 +1622,7 @@ def claude_system_prompt(c: Ctx, agent: str) -> str:
         raise OrchError("ワーカーの定義が無い: %s" % path)
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     body = text.split("---\n", 2)[-1] if text.startswith("---\n") else text
-    return CLAUDE_WORKER_ROLE + "\n\n" + body.strip()
+    return CLAUDE_WORKER_ROLE + f"\n作業場: {c.root.as_posix()}\n\n" + body.strip()
 
 
 def claude_cmd(exe: str, model: str, effort: str, system_prompt: str, session: str, resume: bool, use_mcp: bool,
@@ -2189,7 +2187,10 @@ def changed_function_names(c: Ctx, repo: Path, commit: str) -> dict[str, list[st
     result: dict[str, list[str]] = {}
     for path in paths:
         parts = path.split("/")
-        if len(parts) != 3 or parts[0] != "symbols" or parts[2] != "functions.csv":
+        if parts[0] != "symbols" or not (
+            parts[2:] == ["functions.csv"] or
+            (len(parts) == 4 and parts[2] == "functions" and parts[3].endswith(".csv"))
+        ):
             continue
         def rows(rev):
             src = git(c, repo, "show", rev + ":" + path, check=False)
@@ -2199,7 +2200,7 @@ def changed_function_names(c: Ctx, repo: Path, commit: str) -> dict[str, list[st
                  (address not in old or any(row.get(k) != old[address].get(k) for k in
                   ("name", "prototype", "type")))}
         if names:
-            result[parts[1]] = sorted(names)
+            result[parts[1]] = sorted(names.union(result.get(parts[1], [])))
     return result
 
 
@@ -2761,7 +2762,7 @@ def main(argv=None) -> int:
     s.add_argument("--worker", required=True)
     s.add_argument("--effort")
     s.add_argument("--idb", action="store_true")
-    s.add_argument("--precheck", help="派生リポジトリでは必須。引いた既存の知見。解析では、知っている手がかりがある時だけ")
+    s.add_argument("--precheck", help="既知の手がかりを渡すファイル（任意）")
     s.add_argument("--tools")
     s.add_argument("--ignore-limit", metavar="理由", help="推奨並列数・5時間枠の制限を、理由を付けて無視する（台帳に残す）")
     s = add("save", cmd_save)

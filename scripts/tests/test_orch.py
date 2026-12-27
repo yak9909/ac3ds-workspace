@@ -58,7 +58,7 @@ class FakeGh:
         if a[:2] == ["issue", "list"]:
             return json.dumps([{"number": 5, "title": self.issue["title"], "body": self.issue["body"],
                                 "labels": self.issue["labels"]}])
-        if a[:2] == ["api", "repos/o/ac3ds-re/issues/5"]:
+        if a[0] == "api" and a[1] in ("repos/o/ac3ds-re/issues/5", "repos/yak9909/gohan/issues/5"):
             return json.dumps(self.issue_api)
         if a[:2] == ["pr", "create"]:
             return "https://github.com/x/y/pull/%d\n" % self.next_pr
@@ -231,26 +231,25 @@ def test_dispatch(env):
     idb = Path(t["idb"]["path"])
     assert idb.read_bytes() == b"fake" and "work" in idb.parts
     text = (ws / "_local" / "orchestrator" / "dispatch" / "5.md").read_text(encoding="utf-8")
-    assert "ある関数を調べる" in text and str(idb) in text and "未解析とは限らない）: kb.py search" in text
+    assert "ある関数を調べる" in text and str(idb) in text and PRECHECK.strip() in text
     # 再試行は作業ツリーを再利用して試行回数が増える
     assert dispatch(env) == 0
     assert tasks(ws)["ac3ds-re#5"]["attempts"] == 2
 
 
-def test_analysis_dispatch_works_without_precheck(env):
-    # 解析の知見はワーカーが自分で引く。手がかりは、ある時だけ渡す
-    ws, _, _ = env
-    assert run("dispatch", "5", "--worker", "sonnet-5.5") == 0
-    text = (ws / "_local" / "orchestrator" / "dispatch" / "5.md").read_text(encoding="utf-8")
-    assert "既存の知見: 自分で引く" in text and "未解析とは限らない）: なし" in text
-
-
-def test_derived_dispatch_requires_precheck(env, capsys):
-    ws, fake, _ = env
-    add_derived_repo(ws)
-    assert run("dispatch", "--repo", "gohan", "5", "--worker", "sonnet-5.5") == 1
-    assert "--precheck が要る" in capsys.readouterr().err
-    assert not fake.calls and not (ws / "_local" / "state" / "tasks.json").exists()
+@pytest.mark.parametrize("repo,role", [("ac3ds-re", "解析"), ("gohan", "派生")])
+def test_dispatch_works_without_precheck(env, repo, role):
+    ws, _, origin = env
+    if repo == "gohan":
+        add_derived_repo(ws)
+        g(ws, "clone", str(origin), repo)
+    assert run("dispatch", "--repo", repo, "5", "--worker", "sonnet-5.5") == 0
+    text = orch.task_file(orch.Ctx(), "dispatch", repo, 5).read_text(encoding="utf-8")
+    assert f"（{role}）" in text and "手がかり: なし" in text
+    assert f"{ws.as_posix()}/docs/operations.md" in text
+    operations = (REAL_ROOT / "docs/operations.md").read_text(encoding="utf-8")
+    for heading in ("5.1 調査", "6. ワーカーの仕事"):
+        assert heading in text and f"# {heading}\n" in operations
 
 
 @pytest.mark.parametrize("content", [None, "", " \n\t\n"])
@@ -843,13 +842,17 @@ def test_claude_runs_as_main_session_and_saves_the_last_result(env, capsys, monk
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
     assert "Agent" in denied and "Task" in denied and "Monitor" in denied
     assert "--strict-mcp-config" in cmd
-    # 親の CLAUDE.md の司令塔の段落を自分の事と読まない。定義の本文も渡す（front matter は渡さない）。
+    # 役割、共通規則の参照先、定義の本文を渡す。
     system = cmd[cmd.index("--append-system-prompt") + 1]
     # ac3ds-re は analysis なので re-analyst の本文が入る（front matter は入らない）
-    assert "あなたは司令塔ではありません" in system and "回答や思考は日本語で行う" in system and "name: re-analyst" not in system
-    # 道具の一覧と費用の上限を渡す。
+    assert "あなたは司令塔ではありません" in system and "作業場の CLAUDE.md" in system and ws.as_posix() in system and "name: re-analyst" not in system
+    # 道具の一覧と、設定に応じた費用の上限を渡す。
     assert cmd[cmd.index("--tools") + 1] == "Read,Edit,Write,Grep,Glob,Bash,PowerShell"
-    assert cmd[cmd.index("--max-budget-usd") + 1] == "5"
+    budget = orch.Ctx().workers["limits"]["max_budget_usd"]
+    if budget:
+        assert float(cmd[cmd.index("--max-budget-usd") + 1]) == budget
+    else:
+        assert "--max-budget-usd" not in cmd
     t = tasks(ws)["ac3ds-re#5"]
     assert cmd[cmd.index("--session-id") + 1] == t["claude_session"]
     assert prompt == (ws / "_local" / "orchestrator" / "dispatch" / "5.md").read_text(encoding="utf-8")
@@ -1098,6 +1101,10 @@ def test_task_claude_stats_counts_cumulative_resume_cost_once(tmp_path):
 def test_claude_resume_budget_adds_previous_cumulative_cost(env, monkeypatch):
     ws, fake, _ = env
     run("dispatch", "5", "--worker", "haiku-5.5", *precheck_args(ws))
+    # 運用中の上限の有無にかかわらず、上限を有効にした場合の再開を試す。
+    ctx = orch.Ctx()
+    ctx.workers["limits"]["max_budget_usd"] = 5
+    monkeypatch.setattr(orch, "Ctx", lambda: ctx)
     first_log = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "一回目",
                             "total_cost_usd": 2.5}) + "\n"
     fc = use_claude(monkeypatch, ws, first_log)

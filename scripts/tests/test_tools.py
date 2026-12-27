@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -135,3 +136,22 @@ def test_derived_positive():
 def test_derived_negative():
     mod = wslib.load_re_audit(REAL_ROOT)
     assert check_derived.check_text("a.md", "ゲームの事実: 家具は 0x10 バイト。ACNL-F12 は短い。", mod) == []
+
+
+def test_workflow_references():
+    """規則の参照先を移動したら、手順書と配布用スキルのリンク切れを検出する。"""
+    sources = [REAL_ROOT / name for name in ("AGENTS.md", "README.md", "docs/operations.md")]
+    for source in [*sources, *(REAL_ROOT / "skills").glob("*/SKILL.md")]:
+        for href in re.findall(r"\]\(([^)]+)\)", source.read_text(encoding="utf-8")):
+            if "://" in href:
+                continue
+            path, _, fragment = href.partition("#")
+            target = (source.parent / path).resolve() if path else source
+            assert target.is_file(), (source, href)
+            if source.name == "SKILL.md":
+                # 配布先では skills/ の親が .agents/ または .claude/ になる。
+                assert target.is_relative_to(REAL_ROOT / "skills"), (source, href)
+            if fragment:
+                headings = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.M)
+                anchors = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
+                assert fragment in anchors, (source, href)

@@ -150,11 +150,16 @@ def test_changed_function_names(tmp_path, monkeypatch):
     new = "address,name,prototype\n1,new,int()\n2,steady,int()\n3,unchanged,void()\n4,added,void()\n"
     def fake_git(_, __, *args, **kw):
         if args[0] == "diff":
-            return "symbols/one/functions.csv\nsymbols/one/data.csv\n"
+            return ("symbols/one/functions.csv\nsymbols/one/data.csv\n"
+                    "symbols/two/functions/00100000.csv\nsymbols/two/functions/00200000.csv\n")
+        if "/functions/" in args[1]:
+            if args[1].startswith("merge^"):
+                return ""
+            return "address,size,name,prototype\n1,8," + Path(args[1]).stem + "_fn,void()\n"
         return old if args[1].startswith("merge^") else new
     monkeypatch.setattr(orch, "git", fake_git)
     assert orch.changed_function_names(c, c.root / "ac3ds-re", "merge") == {
-        "one": ["added", "new", "steady"]}
+        "one": ["added", "new", "steady"], "two": ["00100000_fn", "00200000_fn"]}
 
 
 def test_accept_refresh_uses_only_and_records_failure(tmp_path, monkeypatch):
