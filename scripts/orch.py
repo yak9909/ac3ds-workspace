@@ -1157,6 +1157,8 @@ def cmd_dispatch(a) -> int:
     old = load_tasks(c).get(key)
     if old:
         require_unpaused(old)
+        if old.get("dot_pending") and old.get("state") in ACTIVE:
+            raise OrchError("Dot の結果待ち。先に dot --wait で回収する")
     if not (old and old.get("state") in ACTIVE):
         provider = w.get("provider")
         current_issue = dict(issue, repo=a.repo, number=a.issue)
@@ -1224,7 +1226,7 @@ def cmd_dispatch(a) -> int:
     update_task(c, key, repo=a.repo, issue=a.issue, title=issue.get("title", ""), branch=branch, worktree=str(wt),
                 worker=a.worker, provider=w.get("provider"), effort=a.effort or w.get("default_effort"),
                 idb=idb, state="dispatched", attempts=(old.get("attempts", 0) + 1) if old else 1,
-                dispatched_at=now(), usage_before=usage, body=issue.get("body", ""),
+                dispatched_at=now(), usage_before=usage, body=issue.get("body", ""), dot_pending=None, dot_status=None, dot_result=None,
                 stamped_head=None, outside_before=outside_before, ignore_limit_reason=ignore or None,
                 ignored_limits=ignored)
     if LABEL_BUSY not in labels:
@@ -1280,6 +1282,7 @@ def outside_checks(c: Ctx, before: dict, allow: bool) -> list[tuple[str, int, st
 
 def save_task(c: Ctx, t: dict, message: str | None = None) -> bool:
     require_unpaused(t)
+    require_dot_result(t)
     wt = Path(t["worktree"])
     key = tkey(t["repo"], t["issue"])
     if not wt.is_dir():
@@ -1384,6 +1387,143 @@ def cmd_report(a) -> int:
     t = get_task(c, a.repo, a.issue)
     require_active(t)
     save_report(t, read_source(a.src))
+    return 0
+
+
+def require_dot_result(t: dict) -> None:
+    if t.get("provider") == "dot" and t.get("dot_status") not in ("DONE", "DONE_WITH_CONCERNS"):
+        raise OrchError("Dot の完了報告を回収してから保存・検証する")
+
+
+def dot_rules(c: Ctx, wt: Path, role: str) -> str:
+    """送る時点の正本を引用する。該当行がなくなったら省略せず止める。"""
+    def pick(path, *prefixes):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for prefix in prefixes:
+            matches = [line for line in lines if line.startswith(prefix)]
+            if len(matches) != 1:
+                raise OrchError(f"Dot の重要規則を確認できない: {path.name} {prefix}")
+            yield matches[0].removeprefix("- ")
+
+    rules = list(pick(c.root / "docs/operations.md", "既存資料を探すのは", "- Dot は", "- Dot が"))
+    if role == "analysis":
+        rules.extend(pick(wt / "AGENTS.md", "- 依頼文の作業ツリー", "- `git`", "- 確度:", "- 既存の記録は"))
+    else:
+        rules.extend(pick(wt / "AGENTS.md", "- ワーカーとして", "- 解析の記録", "- 番地・フック"))
+        rules.extend(pick(c.root / "docs/operations.md", "- **派生**は"))
+    return "\n".join(f"{i}. {rule}" for i, rule in enumerate(rules, 1))
+
+
+def dot_result(path: Path, token: str) -> tuple[str, str]:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or data.get("trial") != token:
+        raise OrchError("Dot の試行 ID が一致しない")
+    status, report = data.get("status"), data.get("report")
+    if status not in ("DONE", "DONE_WITH_CONCERNS", "BLOCKED", "NEEDS_CONTEXT"):
+        raise OrchError("Dot の状態が不正")
+    if not isinstance(report, str) or not report.strip():
+        raise OrchError("Dot の報告が空")
+    if status.startswith("DONE"):
+        agents = data.get("agents")
+        if not isinstance(agents, list) or not agents:
+            raise OrchError("Dot の分担記録がない。分担できなければ BLOCKED で理由を返す")
+        seen = set()
+        for item in agents:
+            if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k].strip()
+                                                     for k in ("id", "part", "result")):
+                raise OrchError("Dot の分担記録が不完全")
+            ident = item["id"].strip()
+            if ident in seen:
+                raise OrchError("Dot の担当 ID が重複")
+            seen.add(ident)
+    return status, report.strip()
+
+
+def cmd_dot(a) -> int:
+    c = Ctx()
+    role = need_repo(c, a.repo).get("role", "analysis")
+    key = tkey(a.repo, a.issue)
+    t = get_task(c, a.repo, a.issue)
+    require_active(t)
+    if t.get("provider") != "dot":
+        raise OrchError("Dot の依頼ではない")
+    wt = Path(t["worktree"])
+    pending = t.get("dot_pending")
+    if a.status or a.wait:
+        if not pending:
+            print(t.get("dot_status") or "未準備", t.get("dot_result") if t.get("dot_status") else "")
+            return 1 if a.wait else 0
+        result = Path(pending) / "done.json"
+        if a.status:
+            print("結果あり（未回収）" if result.is_file() else "結果待ち", result)
+            return 0
+        end = time.monotonic() + a.timeout
+        while not result.is_file():
+            if time.monotonic() >= end:
+                print("結果待ち。再送せず --wait を続ける:", result)
+                return 3
+            time.sleep(1)
+        try:
+            status, report = dot_result(result, result.parent.name)
+        except (OSError, ValueError) as e:
+            raise OrchError(f"Dot の結果が読めない: {e}") from e
+        current = get_task(c, a.repo, a.issue)
+        require_active(current)
+        if current.get("dot_pending") != pending or head(c, wt) != t["dot_head"]:
+            raise OrchError("Dot の試行または作業ツリーの HEAD が変わった")
+        if role == "derived" and analysis_leaks(c, report):
+            raise OrchError("派生の報告に解析の情報が含まれている")
+        save_report(t, status + "\n" + report)
+        done = status.startswith("DONE")
+        update_task(c, key, dot_pending=None, dot_status=status, dot_result=str(result))
+        print(status, result)
+        return 0 if done else 2
+
+    if a.cancel:
+        if not pending:
+            raise OrchError("取り消せる依頼がない")
+        update_task(c, key, dot_pending=None, dot_status="取消済み", dot_result=None)
+        return 0
+    if pending:
+        if a.resume:
+            raise OrchError("結果待ち。停止確認後に --cancel してから再開する")
+        print("準備済み。送信済みなら再送しない:", Path(pending) / "request.md")
+        return 0
+    if a.resume != bool(a.message_file):
+        raise OrchError("再開時は --resume と --message-file を併記する")
+    if not a.resume and t.get("dot_status"):
+        raise OrchError("回収済み。続きは --resume と --message-file を使う")
+    if a.resume and not t.get("dot_status"):
+        raise OrchError("再開する試行がない")
+    token = uuid.uuid4().hex
+    folder = c.data / "evidence" / f"{a.repo}-{a.issue}" / "dot" / token
+    try:
+        base = task_file(c, "dispatch", a.repo, a.issue).read_text(encoding="utf-8")
+        rules = dot_rules(c, wt, role)
+        extra = "\n追加指示: " + read_source(a.message_file) if a.resume else ""
+        schema = json.dumps({"trial": token, "status": "DONE", "report": "最終報告の本文と照合内容",
+                             "agents": [{"id": "実際の子の識別子", "part": "担当", "result": "成果"}]},
+                            ensure_ascii=False)
+        prompt = (base + extra + "\n【必ず守ること】\n" + rules +
+                  "\n【完了時】今回の報告先に限り、作業ツリー外の次のファイルに書き込めます。\n"
+                  f"{folder.as_posix()}/done.json\n"
+                  f"UTF-8 の JSON 例: {schema}\n"
+                  "分担できなければ代行せず BLOCKED と理由を返す。状態は運用文書6節に従う。"
+                  "全員の終了後、親が一時ファイルから改名して確定し、以後作業を止める。\n")
+        folder.mkdir(parents=True)
+        (folder / "request.md").write_text(prompt, encoding="utf-8")
+    except OSError as e:
+        raise OrchError(f"Dot の依頼を準備できない: {e}") from e
+    lock = FileLock(str(c.state / "dot.lock"), timeout=30) if FileLock else nullcontext()
+    with lock:
+        if any(v.get("dot_pending") and v.get("state") in (*ACTIVE, "paused") for v in load_tasks(c).values()):
+            raise OrchError("別の Dot の結果待ち")
+        if get_task(c, a.repo, a.issue) != t:
+            raise OrchError("Dot の準備中にタスクが変わった")
+        update_task(c, key, dot_pending=str(folder), dot_head=head(c, wt), dot_status=None,
+                    dot_result=None, state="dispatched", stamped_head=None)
+    print(prompt)
+    print("Dot に渡す依頼文:", folder / "request.md")
     return 0
 
 
@@ -1987,6 +2127,7 @@ def cmd_stamp(a) -> int:
     t = get_task(c, a.repo, a.issue)
     require_unpaused(t)
     key = tkey(a.repo, a.issue)
+    require_dot_result(t)
     if not t.get("pr"):
         raise OrchError("PR が無い。先に save する")
     wt = Path(t["worktree"])
@@ -2313,6 +2454,8 @@ def cmd_reject(a) -> int:
     c = Ctx()
     t = get_task(c, a.repo, a.issue)
     key = tkey(a.repo, a.issue)
+    if t.get("dot_pending"):
+        raise OrchError("Dot の停止を確認し、dot --cancel してから打ち切る")
     if t.get("state") in ("accepted", "rejected"):
         raise OrchError("すでに %s" % t["state"])
     comment = "却下: " + a.reason
@@ -2776,6 +2919,15 @@ def main(argv=None) -> int:
     s = add("report", cmd_report)
     s.add_argument("issue", type=int)
     s.add_argument("--from", dest="src", required=True)
+    s = add("dot", cmd_dot)
+    s.add_argument("issue", type=int)
+    mode = s.add_mutually_exclusive_group()
+    mode.add_argument("--cancel", action="store_true", help="停止確認後、未回収の試行を無効にする")
+    mode.add_argument("--status", action="store_true")
+    mode.add_argument("--wait", action="store_true")
+    mode.add_argument("--resume", action="store_true")
+    s.add_argument("--timeout", type=int, default=600)
+    s.add_argument("--message-file")
     s = add("codex", cmd_codex, dry=True)
     s.add_argument("issue", type=int)
     s.add_argument("--model")

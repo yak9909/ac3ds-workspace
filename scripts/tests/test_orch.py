@@ -218,6 +218,62 @@ def test_outgoing_rejected(env):
     assert len(fake.calls) == n
 
 
+def test_dot_workflow(env):
+    ws, fake, _ = env
+    shutil.copytree(REAL_ROOT / "docs", ws / "docs")
+    assert run("dispatch", "5", "--worker", "dot") == 0
+    key = "ac3ds-re#5"
+    wt = Path(tasks(ws)[key]["worktree"])
+    shutil.copy(REAL_ROOT / "ac3ds-re" / "AGENTS.md", wt)
+    assert run("dot", "5") == 0
+    folder = Path(tasks(ws)[key]["dot_pending"])
+    prompt = (folder / "request.md").read_text(encoding="utf-8")
+    assert "ある関数を調べる" in prompt and "サブエージェント" in prompt
+    assert "正本の IDB は開かない" in prompt and "読み取りも含めて" in prompt
+    assert run("dot", "5") == 0 and tasks(ws)[key]["dot_pending"] == str(folder)
+    assert run("dot", "5", "--status") == 0
+    assert run("dot", "5", "--wait", "--timeout", "0") == 3
+    assert run("save", "5") == 1 and not fake.named("pr", "create")
+    assert run("dot", "5", "--cancel") == 0
+    assert run("dot", "5", "--resume", "--message-file", str(ws / "_local/precheck.md")) == 0
+    result = Path(tasks(ws)[key]["dot_pending"]) / "done.json"
+    assert result.parent != folder
+    result.write_text("{}", encoding="utf-8")
+    assert run("dot", "5", "--wait") == 1
+    result.write_text(json.dumps(dict(trial=result.parent.name, status="BLOCKED", report="追加資料が必要")))
+    assert run("dot", "5", "--wait") == 2
+    assert run("save", "5") == 1
+    assert run("dot", "5", "--resume", "--message-file", str(ws / "_local/precheck.md")) == 0
+    other = Path(tasks(ws)[key]["dot_pending"])
+    assert other != result.parent
+    agents = [dict(id="child-"+p, part=p, result="照合済み") for p in ("left", "right")]
+    (other / "done.json").write_text(json.dumps(
+        dict(trial=other.name, status="DONE", report="照合した", agents=agents)))
+    assert run("dot", "5", "--wait") == 0
+    assert "DONE\n照合した" in (wt / ".task/report.md").read_text(encoding="utf-8")
+    assert run("save", "5") == 0 and fake.named("pr", "create")
+    assert run("stamp", "5") == 0
+    assert run("dot", "5", "--resume", "--message-file", str(ws / "_local/precheck.md")) == 0
+    assert run("stamp", "5") == 1
+
+
+def test_dot_rejects_incomplete_delegation(tmp_path):
+    f = tmp_path / "done.json"
+    agent = dict(id="same", part="A", result="ok")
+    for agents in ([], [agent, agent], [{}]):
+        f.write_text(json.dumps(dict(trial="t", status="DONE", report="ok", agents=agents)))
+        with pytest.raises(orch.OrchError):
+            orch.dot_result(f, "t")
+
+
+def test_dot_derived_rules(tmp_path):
+    (tmp_path / "AGENTS.md").write_text(
+        "- ワーカーとして呼ばれた場合、git 禁止。\n- 解析の記録 ID は書かない。\n- 番地・フックは指定の層のみ。\n",
+        encoding="utf-8")
+    text = orch.dot_rules(SimpleNamespace(root=REAL_ROOT), tmp_path, "derived")
+    assert "git 禁止" in text and "解析の記録 ID" in text and "一時ファイル" in text
+
+
 def test_dispatch(env):
     ws, fake, _ = env
     assert dispatch(env) == 0

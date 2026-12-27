@@ -58,6 +58,10 @@ provider = "codex"
 default_effort = "xhigh"
 roles = ["simple"]
 
+[workers.dot]
+provider = "dot"
+roles = ["analysis", "simple", "tooling"]
+
 [git]
 commit_trailer = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 pr_footer = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
