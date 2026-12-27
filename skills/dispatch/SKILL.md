@@ -8,7 +8,7 @@ description: 司令塔がワーカーに作業を依頼するとき・再試行�
 ## ワーカーの選び方
 
 - 格付けは `ac3ds-re/meta/models.toml`。`hard` は A 以上、`normal` は B 以上、`easy` は誰でも担当できる。例外として WebChat は B でも `hard` を担当できる。検証の深さは [evaluate](../evaluate/SKILL.md) に従う。
-- Codex と Claude のどちらを使うかは、利用者がその都度指示する。指示が無い間は直前の指示を続ける。
+- Codex・Claude・Dot のどれを使うかは、利用者がその都度指示する。指示が無い間は直前の指示を続ける。
 
 | 作業 | Claude の場合 | effort の既定 |
 |---|---|---|
@@ -24,6 +24,13 @@ description: 司令塔がワーカーに作業を依頼するとき・再試行�
   - 実行中のログは `_local/logs/claude_<リポジトリ>_<Issue>_<n>.jsonl`。途中で止まった時（終了コード 3）の続きは `--resume`。
   - 手で止める時は、起動したバックグラウンドのシェルを止める。ワーカーが裏で起動した試験は残ることがあるので確かめる。
 - 旧記録の作業（「?」の記録の再解析・消化）は、`workers.toml` の `limits.legacy_work_share` を上限とする。
+
+### ChatGPT Dot
+
+1. `python scripts/orch.py dispatch <Issue> --worker dot` で準備する。派生では各コマンドに `--repo <名前>` を付ける。
+2. `python scripts/orch.py dot <Issue>` で表示する依頼文を、空いている Dot に一度だけ渡す。重要な規則は作業場の運用文書と作業ツリーの AGENTS.md から抜き出される。依頼文と結果は Git 管理外の試行別フォルダに置く。
+3. `dot <Issue> --status` で状況を確認し、`dot <Issue> --wait` で結果を待って回収する。待ち時間が切れたら同じコマンドで待ち直す。画面表示や時間切れを完了の根拠にしない。報告が届かない場合は、Dot と配下が停止したことを確認してから `dot <Issue> --cancel` で今回の試行を無効にする。中断・修正後は `dot <Issue> --resume --message-file <補足>` で新しい試行を準備する。
+4. 分担内容と成果物を照合し、[orchestrate のワーカー手順](../orchestrate/SKILL.md#ワーカーに依頼する場合) に戻る。分担できなかった場合は理由を確認する。
 
 ### codex-bridge のワーカー
 
