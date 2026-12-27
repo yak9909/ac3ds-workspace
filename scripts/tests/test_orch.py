@@ -254,20 +254,29 @@ def test_dot_uncertain_delivery(tmp_path, monkeypatch, code, text):
         orch.send_dot_request(c, tmp_path)
 
 
-def test_dot_workflow(env, monkeypatch):
+def test_dot_workflow(env, monkeypatch, capsys):
     ws, fake, _ = env
     shutil.copytree(REAL_ROOT / "docs", ws / "docs")
-    assert run("dispatch", "5", "--worker", "dot") == 0
+    assert run("dispatch", "5", "--worker", "dot", *precheck_args(ws)) == 0
+    assert "ある関数を調べる" not in capsys.readouterr().out
     key = "ac3ds-re#5"
     wt = Path(tasks(ws)[key]["worktree"])
     shutil.copy(REAL_ROOT / "ac3ds-re" / "AGENTS.md", wt)
     sent = []
     monkeypatch.setattr(orch, "send_dot_request", lambda c, folder: sent.append(folder))
-    assert run("dot", "5", "--send") == 0
+    assert run("dot", "5", "--task-id", "a", "--task-id", "a", "--send") == 1
+    assert run("dot", "5", "--task-id", "a\n追加の指示", "--send") == 1
+    assert not sent
+    assert run("dot", "5", "--task-id", "left", "--task-id", "right", "--send") == 0
     folder = Path(tasks(ws)[key]["dot_pending"])
     assert run("dot", "5", "--send") == 1 and sent == [folder]
     prompt = (folder / "request.md").read_text(encoding="utf-8")
-    assert "ある関数を調べる" in prompt and "サブエージェント" in prompt
+    doc = folder / "work.md"
+    work = doc.read_text(encoding="utf-8")
+    assert "タスク: left、right" in prompt and "サブエージェント" in prompt
+    assert doc.as_posix() in prompt and wt.as_posix() in prompt
+    for detail in ("目的と完了条件", "ある関数を調べる", "0x00100000", PRECHECK.strip(), "done.json", folder.name + "/done.json"):
+        assert detail in work and detail not in prompt
     assert "正本の IDB は開かない" in prompt and "読み取りも含めて" in prompt
     assert run("dot", "5") == 0 and tasks(ws)[key]["dot_pending"] == str(folder)
     assert run("dot", "5", "--status") == 0
@@ -277,6 +286,10 @@ def test_dot_workflow(env, monkeypatch):
     assert run("dot", "5", "--resume", "--message-file", str(ws / "_local/precheck.md")) == 0
     result = Path(tasks(ws)[key]["dot_pending"]) / "done.json"
     assert result.parent != folder
+    resumed = (result.parent / "request.md").read_text(encoding="utf-8")
+    assert "left、right" in resumed and "追加指示" not in resumed and PRECHECK.strip() not in resumed
+    assert "追加指示: " + PRECHECK.strip() in (result.parent / "work.md").read_text(encoding="utf-8")
+    assert doc.read_text(encoding="utf-8") == work
     result.write_text("{}", encoding="utf-8")
     assert run("dot", "5", "--wait") == 1
     result.write_text(json.dumps(dict(trial=result.parent.name, status="BLOCKED", report="追加資料が必要")))
@@ -296,6 +309,22 @@ def test_dot_workflow(env, monkeypatch):
     assert run("stamp", "5") == 1
 
 
+def test_dot_default_id_and_reassignment(env):
+    ws, _, _ = env
+    shutil.copytree(REAL_ROOT / "docs", ws / "docs")
+    assert run("dispatch", "5", "--worker", "dot", "--idb") == 0
+    key = "ac3ds-re#5"
+    t = tasks(ws)[key]
+    shutil.copy(REAL_ROOT / "ac3ds-re" / "AGENTS.md", Path(t["worktree"]))
+    assert run("dot", "5") == 0
+    prompt = (Path(tasks(ws)[key]["dot_pending"]) / "request.md").read_text(encoding="utf-8")
+    assert "タスク: " + key in prompt and Path(t["idb"]["path"]).as_posix() in prompt
+    assert run("dot", "5", "--cancel") == 0
+    assert run("dot", "5", "--resume", "--message-file", str(ws / "_local/precheck.md"), "--task-id", "next") == 0
+    prompt = (Path(tasks(ws)[key]["dot_pending"]) / "request.md").read_text(encoding="utf-8")
+    assert "タスク: next" in prompt and key not in prompt
+
+
 def test_dot_rejects_incomplete_delegation(tmp_path):
     f = tmp_path / "done.json"
     agent = dict(id="same", part="A", result="ok")
@@ -305,13 +334,24 @@ def test_dot_rejects_incomplete_delegation(tmp_path):
             orch.dot_result(f, "t")
 
 
-def test_dot_derived_rules(tmp_path):
-    (tmp_path / "AGENTS.md").write_text(
+def test_dot_derived_rules(env):
+    ws, _, origin = env
+    add_derived_repo(ws)
+    g(ws, "clone", str(origin), "gohan")
+    shutil.copytree(REAL_ROOT / "docs", ws / "docs")
+    assert run("dispatch", "--repo", "gohan", "5", "--worker", "dot") == 0
+    wt = Path(tasks(ws)["gohan#5"]["worktree"])
+    (wt / "AGENTS.md").write_text(
         "- ワーカーとして呼ばれた場合、git 禁止。\n- 解析の記録 ID は書かない。\n- 番地・フックは指定の層のみ。\n",
         encoding="utf-8")
-    text = orch.dot_rules(SimpleNamespace(root=REAL_ROOT), tmp_path, "derived")
+    assert run("dot", "--repo", "gohan", "5", "--task-id", "drop", "--task-id", "fruit") == 0
+    folder = Path(tasks(ws)["gohan#5"]["dot_pending"])
+    text = (folder / "request.md").read_text(encoding="utf-8")
+    assert "drop、fruit" in text and "作業用コピー" not in text
+    assert f"一時ファイル: {folder.parent.parent.as_posix()}/" in text
+    assert "ある関数を調べる" not in text and "ある関数を調べる" in (folder / "work.md").read_text(encoding="utf-8")
     assert "git 禁止" in text and "解析の記録 ID" in text and "一時ファイル" in text
-    assert "採否を決めるのは司令塔" in text and "DONE_WITH_CONCERNS" in text
+    assert "採否を決めるのは司令塔" in text and "DONE_WITH_CONCERNS" not in text
     assert "IDB を開きません" in text
 
 

@@ -1231,7 +1231,8 @@ def cmd_dispatch(a) -> int:
                 ignored_limits=ignored)
     if LABEL_BUSY not in labels:
         set_label(c, a.repo, a.issue, LABEL_BUSY, True)
-    print(text)
+    if w.get("provider") != "dot":
+        print(text)
     print("--- 依頼文を保存: %s（ブランチ %s、%s %s）" % (out, branch, a.worker, a.effort or w.get("default_effort")))
     return 0
 
@@ -1405,12 +1406,13 @@ def dot_rules(c: Ctx, wt: Path, role: str) -> str:
                 raise OrchError(f"Dot の重要規則を確認できない: {path.name} {prefix}")
             yield matches[0].removeprefix("- ")
 
-    rules = list(pick(c.root / "docs/operations.md", "既存資料を探すのは", "- ワーカーは依頼の目的", "- Dot は", "- Dot が"))
+    ops = c.root / "docs/operations.md"
+    rules = list(pick(ops, "- Dot は", "- 実装の確かさ"))
     if role == "analysis":
-        rules.extend(pick(wt / "AGENTS.md", "- 依頼文の作業ツリー", "- `git`", "- 確度:", "- 既存の記録は"))
+        rules.extend(pick(wt / "AGENTS.md", "- 依頼文の作業ツリー", "- `git`"))
     else:
-        rules.extend(pick(wt / "AGENTS.md", "- ワーカーとして", "- 解析の記録", "- 番地・フック"))
-        rules.extend(pick(c.root / "docs/operations.md", "- **派生**は", "- 派生・道具担当は IDB", "- 実装と可能な試験"))
+        rules.extend(pick(wt / "AGENTS.md", "- ワーカーとして", "- 解析の記録"))
+        rules.extend(pick(ops, "- 派生の書き込み先", "- 派生・道具担当は IDB"))
     return "\n".join(f"{i}. {rule}" for i, rule in enumerate(rules, 1))
 
 
@@ -1464,7 +1466,7 @@ def send_dot_request(c: Ctx, folder: Path) -> None:
         last = output.strip().splitlines()[-1:]
         if proc.returncode == 0 and last == ["送った"]:
             marker.write_text("送信済み", encoding="utf-8")
-            print("Dot に送信済み。--wait で結果を回収する")
+            print("Dot に送信済み。")
             return
         if proc.returncode == 1 and last == ["送らない (状態不明か作業中)"]:
             marker.write_text("未送信", encoding="utf-8")
@@ -1487,6 +1489,8 @@ def cmd_dot(a) -> int:
     wt = Path(t["worktree"])
     if a.send and (a.status or a.wait or a.cancel):
         raise OrchError("--send は新規依頼または --resume のときだけ使える")
+    if a.task_id and (a.status or a.wait or a.cancel):
+        raise OrchError("--task-id は新規依頼または --resume のときだけ使える")
     pending = t.get("dot_pending")
     if a.status or a.wait:
         if not pending:
@@ -1501,7 +1505,7 @@ def cmd_dot(a) -> int:
         end = time.monotonic() + a.timeout
         while not result.is_file():
             if time.monotonic() >= end:
-                print("結果待ち。再送せず --wait を続ける:", result)
+                print("未完了。再送不要:", result)
                 return 3
             time.sleep(1)
         try:
@@ -1538,6 +1542,9 @@ def cmd_dot(a) -> int:
         raise OrchError("回収済み。続きは --resume と --message-file を使う")
     if a.resume and not t.get("dot_status"):
         raise OrchError("再開する試行がない")
+    ids = a.task_id or (t.get("dot_task_ids") if a.resume else None) or [key]
+    if len(ids) != len(set(ids)) or any(not re.fullmatch(r"[\w.#-]+", i) for i in ids):
+        raise OrchError("タスク識別子は重複なしの単語、数字、_ . # - で指定する")
     token = uuid.uuid4().hex
     folder = c.data / "evidence" / f"{a.repo}-{a.issue}" / "dot" / token
     try:
@@ -1547,13 +1554,23 @@ def cmd_dot(a) -> int:
         schema = json.dumps({"trial": token, "status": "DONE", "report": "最終報告の本文と照合内容",
                              "agents": [{"id": "実際の子の識別子", "part": "担当", "result": "成果"}]},
                             ensure_ascii=False)
-        prompt = (base + extra + "\n【必ず守ること】\n" + rules +
-                  "\n【完了時】今回の報告先に限り、作業ツリー外の次のファイルに書き込めます。\n"
-                  f"{folder.as_posix()}/done.json\n"
-                  f"UTF-8 の JSON 例: {schema}\n"
-                  "分担できなければ代行せず BLOCKED と理由を返す。状態は運用文書6節に従う。"
-                  "全員の終了後、親が一時ファイルから改名して確定し、以後作業を止める。\n")
+        listing = "、".join(ids)
+        brief = folder / "work.md"
+        prompt = ("作業書を読み、次のタスクを分担して進めてください。\n"
+                  f"タスク: {listing}\n作業ツリー: {wt.as_posix()}\n作業書: {brief.as_posix()}\n")
+        if t.get("idb"):
+            prompt += f"IDB 作業用コピー: {Path(t['idb']['path']).as_posix()}\n"
+        if role == "derived":
+            prompt += f"一時ファイル: {folder.parent.parent.as_posix()}/\n"
+        prompt += rules + "\n"
+        document = (base + extra + f"\nタスク識別子: {listing}\n"
+                    "\n【完了時】今回の報告先に限り、作業ツリー外の次のファイルに書き込めます。\n"
+                    f"{folder.as_posix()}/done.json\n"
+                    f"UTF-8 の JSON 例: {schema}\n"
+                    "分担できなければ代行せず BLOCKED と理由を返す。状態は運用文書6節に従う。"
+                    "全員の終了後、親が一時ファイルから改名して確定し、以後作業を止める。\n")
         folder.mkdir(parents=True)
+        brief.write_text(document, encoding="utf-8")
         (folder / "request.md").write_text(prompt, encoding="utf-8")
     except OSError as e:
         raise OrchError(f"Dot の依頼を準備できない: {e}") from e
@@ -1563,7 +1580,7 @@ def cmd_dot(a) -> int:
             raise OrchError("別の Dot の結果待ち")
         if get_task(c, a.repo, a.issue) != t:
             raise OrchError("Dot の準備中にタスクが変わった")
-        update_task(c, key, dot_pending=str(folder), dot_head=head(c, wt), dot_status=None,
+        update_task(c, key, dot_pending=str(folder), dot_task_ids=ids, dot_head=head(c, wt), dot_status=None,
                     dot_result=None, state="dispatched", stamped_head=None)
         if a.send:
             send_dot_request(c, folder)
@@ -2966,6 +2983,7 @@ def main(argv=None) -> int:
     s.add_argument("issue", type=int)
     s.add_argument("--from", dest="src", required=True)
     s = add("dot", cmd_dot)
+    s.add_argument("--task-id", action="append", help="分担用のタスク識別子。複数は繰り返し指定")
     s.add_argument("--send", action="store_true", help="新しい依頼文を dot_sender で一度だけ送信する")
     s.add_argument("issue", type=int)
     mode = s.add_mutually_exclusive_group()
