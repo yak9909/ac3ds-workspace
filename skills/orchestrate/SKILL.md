@@ -19,7 +19,7 @@ description: 作業場のメインセッションの入口。依頼を受けて�
 ## ワーカーに依頼する場合
 
 1. [dispatch](../dispatch/SKILL.md) に従い、重複・競合を確認して `orch.py issue`、`dispatch`、起動の順に進める。
-2. 返答の先頭が `BLOCKED`・`NEEDS_CONTEXT` なら、採点せず 6 節の停止時の手順で引き取る。「未調査」「名前がない」といった報告は、利用者に伝える前に記録と symbols で裏付けを確認する。
+2. 返答の先頭が `BLOCKED`・`NEEDS_CONTEXT` なら、採点せず 6 節「解析を続ける時と司令塔に引き継ぐ時」の手順で引き取る。「未調査」「名前がない」といった報告は、利用者に伝える前に記録と symbols で裏付けを確認する。
 3. 完了した試行は `orch.py save` → `stamp` → `verify` の順で検証する。失敗したら結果をワーカーに戻す。通ったら差分と検証結果をまとめて [evaluate](../evaluate/SKILL.md) で判断し、[finalize](../finalize/SKILL.md) で確定する。
 
 ## 報告
