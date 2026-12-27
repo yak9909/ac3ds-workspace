@@ -1405,12 +1405,12 @@ def dot_rules(c: Ctx, wt: Path, role: str) -> str:
                 raise OrchError(f"Dot の重要規則を確認できない: {path.name} {prefix}")
             yield matches[0].removeprefix("- ")
 
-    rules = list(pick(c.root / "docs/operations.md", "既存資料を探すのは", "- Dot は", "- Dot が"))
+    rules = list(pick(c.root / "docs/operations.md", "既存資料を探すのは", "- ワーカーは依頼の目的", "- Dot は", "- Dot が"))
     if role == "analysis":
         rules.extend(pick(wt / "AGENTS.md", "- 依頼文の作業ツリー", "- `git`", "- 確度:", "- 既存の記録は"))
     else:
         rules.extend(pick(wt / "AGENTS.md", "- ワーカーとして", "- 解析の記録", "- 番地・フック"))
-        rules.extend(pick(c.root / "docs/operations.md", "- **派生**は"))
+        rules.extend(pick(c.root / "docs/operations.md", "- **派生**は", "- 派生・道具担当は IDB", "- 実装と可能な試験"))
     return "\n".join(f"{i}. {rule}" for i, rule in enumerate(rules, 1))
 
 

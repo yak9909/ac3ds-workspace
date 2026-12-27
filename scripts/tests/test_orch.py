@@ -311,6 +311,8 @@ def test_dot_derived_rules(tmp_path):
         encoding="utf-8")
     text = orch.dot_rules(SimpleNamespace(root=REAL_ROOT), tmp_path, "derived")
     assert "git 禁止" in text and "解析の記録 ID" in text and "一時ファイル" in text
+    assert "採否を決めるのは司令塔" in text and "DONE_WITH_CONCERNS" in text
+    assert "IDB を開きません" in text
 
 
 def test_dispatch(env):
