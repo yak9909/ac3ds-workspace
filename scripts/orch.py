@@ -1439,6 +1439,43 @@ def dot_result(path: Path, token: str) -> tuple[str, str]:
     return status, report.strip()
 
 
+def send_dot_request(c: Ctx, folder: Path) -> None:
+    """dot_once.ps1 へ一度だけ渡す。画面の文面はログに残さない。"""
+    script = Path(c.local.get("dot_sender") or "")
+    pwsh = shutil.which("pwsh")
+    if not script.is_absolute() or not script.is_file() or script.suffix.lower() != ".ps1" or not pwsh:
+        raise OrchError("pwsh と workspace.local.toml の dot_sender（dot_once.ps1 の絶対パス）を確認する")
+    request = folder / "request.md"
+    if not request.is_file() or (folder / "done.json").exists():
+        raise OrchError("依頼文が無いか、既に結果があるので送信しない")
+    marker = folder / "delivery.txt"
+    try:
+        # 送信後にプロセスが落ちても同じ試行を再送しない。
+        with marker.open("x", encoding="utf-8") as f:
+            f.write("送信確認待ち")
+        proc = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(script),
+                               "send", str(request)], capture_output=True, timeout=90,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # ウィンドウなしの pwsh は日本語 Windows で CP932 を使う場合がある。
+        try:
+            output = proc.stdout.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            output = proc.stdout.decode("cp932", errors="replace")
+        last = output.strip().splitlines()[-1:]
+        if proc.returncode == 0 and last == ["送った"]:
+            marker.write_text("送信済み", encoding="utf-8")
+            print("Dot に送信済み。--wait で結果を回収する")
+            return
+        if proc.returncode == 1 and last == ["送らない (状態不明か作業中)"]:
+            marker.write_text("未送信", encoding="utf-8")
+            raise OrchError("Dot が作業中か状態不明のため未送信。状態を確認後に --cancel して再開する")
+    except FileExistsError as e:
+        raise OrchError("この試行は送信操作済み。再送しない") from e
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise OrchError("Dot の送信を確認できない。再送せずチャットと結果を確認する") from e
+    raise OrchError("Dot の送信を確認できない。再送せずチャットと結果を確認する")
+
+
 def cmd_dot(a) -> int:
     c = Ctx()
     role = need_repo(c, a.repo).get("role", "analysis")
@@ -1448,6 +1485,8 @@ def cmd_dot(a) -> int:
     if t.get("provider") != "dot":
         raise OrchError("Dot の依頼ではない")
     wt = Path(t["worktree"])
+    if a.send and (a.status or a.wait or a.cancel):
+        raise OrchError("--send は新規依頼または --resume のときだけ使える")
     pending = t.get("dot_pending")
     if a.status or a.wait:
         if not pending:
@@ -1455,7 +1494,9 @@ def cmd_dot(a) -> int:
             return 1 if a.wait else 0
         result = Path(pending) / "done.json"
         if a.status:
-            print("結果あり（未回収）" if result.is_file() else "結果待ち", result)
+            delivery = result.parent / "delivery.txt"
+            state = delivery.read_text(encoding="utf-8") if delivery.is_file() else "手渡し用"
+            print("結果あり（未回収）" if result.is_file() else state, result)
             return 0
         end = time.monotonic() + a.timeout
         while not result.is_file():
@@ -1485,6 +1526,8 @@ def cmd_dot(a) -> int:
         update_task(c, key, dot_pending=None, dot_status="取消済み", dot_result=None)
         return 0
     if pending:
+        if a.send:
+            raise OrchError("準備済みの試行は二重送信を避けるため送信しない。--status で確認する")
         if a.resume:
             raise OrchError("結果待ち。停止確認後に --cancel してから再開する")
         print("準備済み。送信済みなら再送しない:", Path(pending) / "request.md")
@@ -1522,6 +1565,9 @@ def cmd_dot(a) -> int:
             raise OrchError("Dot の準備中にタスクが変わった")
         update_task(c, key, dot_pending=str(folder), dot_head=head(c, wt), dot_status=None,
                     dot_result=None, state="dispatched", stamped_head=None)
+        if a.send:
+            send_dot_request(c, folder)
+            return 0
     print(prompt)
     print("Dot に渡す依頼文:", folder / "request.md")
     return 0
@@ -2920,6 +2966,7 @@ def main(argv=None) -> int:
     s.add_argument("issue", type=int)
     s.add_argument("--from", dest="src", required=True)
     s = add("dot", cmd_dot)
+    s.add_argument("--send", action="store_true", help="新しい依頼文を dot_sender で一度だけ送信する")
     s.add_argument("issue", type=int)
     mode = s.add_mutually_exclusive_group()
     mode.add_argument("--cancel", action="store_true", help="停止確認後、未回収の試行を無効にする")

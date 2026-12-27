@@ -218,15 +218,54 @@ def test_outgoing_rejected(env):
     assert len(fake.calls) == n
 
 
-def test_dot_workflow(env):
+@pytest.mark.parametrize("encoding", ["utf-8", "cp932"])
+def test_dot_send_once(tmp_path, monkeypatch, encoding):
+    sender = tmp_path / "test sender.ps1"
+    sender.touch()
+    (tmp_path / "request.md").write_text("試験", encoding="utf-8")
+    c = SimpleNamespace(local={"dot_sender": str(sender)})
+    calls = []
+    monkeypatch.setattr(orch.shutil, "which", lambda name: "pwsh")
+
+    def send(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="Working : False\r\n送った\r\n".encode(encoding))
+
+    monkeypatch.setattr(orch.subprocess, "run", send)
+    orch.send_dot_request(c, tmp_path)
+    assert calls[0][-3:] == [str(sender), "send", str(tmp_path / "request.md")]
+    with pytest.raises(orch.OrchError, match="再送しない"):
+        orch.send_dot_request(c, tmp_path)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("code,text", [(2, "送信を確認できない"), (0, ""), (1, "送らない (状態不明か作業中)")])
+def test_dot_uncertain_delivery(tmp_path, monkeypatch, code, text):
+    sender = tmp_path / "sender.ps1"
+    sender.touch()
+    (tmp_path / "request.md").touch()
+    c = SimpleNamespace(local={"dot_sender": str(sender)})
+    monkeypatch.setattr(orch.shutil, "which", lambda name: "pwsh")
+    monkeypatch.setattr(orch.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=code, stdout=text.encode("utf-8")))
+    with pytest.raises(orch.OrchError, match="未送信" if code == 1 else "確認できない"):
+        orch.send_dot_request(c, tmp_path)
+    with pytest.raises(orch.OrchError, match="再送しない"):
+        orch.send_dot_request(c, tmp_path)
+
+
+def test_dot_workflow(env, monkeypatch):
     ws, fake, _ = env
     shutil.copytree(REAL_ROOT / "docs", ws / "docs")
     assert run("dispatch", "5", "--worker", "dot") == 0
     key = "ac3ds-re#5"
     wt = Path(tasks(ws)[key]["worktree"])
     shutil.copy(REAL_ROOT / "ac3ds-re" / "AGENTS.md", wt)
-    assert run("dot", "5") == 0
+    sent = []
+    monkeypatch.setattr(orch, "send_dot_request", lambda c, folder: sent.append(folder))
+    assert run("dot", "5", "--send") == 0
     folder = Path(tasks(ws)[key]["dot_pending"])
+    assert run("dot", "5", "--send") == 1 and sent == [folder]
     prompt = (folder / "request.md").read_text(encoding="utf-8")
     assert "ある関数を調べる" in prompt and "サブエージェント" in prompt
     assert "正本の IDB は開かない" in prompt and "読み取りも含めて" in prompt
