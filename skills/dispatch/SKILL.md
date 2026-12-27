@@ -27,9 +27,9 @@ description: 司令塔がワーカーに作業を依頼するとき・再試行�
 
 ### ChatGPT Dot
 
-1. `python scripts/orch.py dispatch <Issue> --worker dot` で準備する。派生では各コマンドに `--repo <名前>` を付ける。
-2. `workspace.local.toml` の `dot_sender` に既存の `dot_once.ps1` の絶対パスを設定する。ChatGPT で空いている dot チャットを開き、`python scripts/orch.py dot <Issue> --send` で一度だけ送る。送信中は窓が手前に出てクリップボードを使う。手渡しする場合だけ `--send` を省く。重要な規則は作業場の運用文書と作業ツリーの AGENTS.md から抜き出される。依頼文と結果は Git 管理外の試行別フォルダに置く。
-3. `dot <Issue> --status` で状況を確認し、`dot <Issue> --wait` で結果を待って回収する。待ち時間が切れたら同じコマンドで待ち直す。画面表示や時間切れを完了の根拠にしない。報告が届かない場合は、Dot と配下が停止したことを確認してから `dot <Issue> --cancel` で今回の試行を無効にする。中断・修正後は `dot <Issue> --resume --message-file <補足> --send` で新しい試行を送る。送信を確認できない場合は、チャットと結果ファイルを確認するまで再送しない。
+1. `python scripts/orch.py dispatch <Issue> --worker dot` で準備する。派生では各コマンドに `--repo <名前>` を付ける。分担する項目の識別子と作業内容の対応は、Issue の対象欄か `--precheck` の資料に書く。
+2. `workspace.local.toml` の `dot_sender` に既存の `dot_once.ps1` の絶対パスを設定する。空いている Dot チャットを開き、例として `python scripts/orch.py dot <Issue> --task-id drop --task-id fruit --task-id card --send` で一度だけ送る。送信時は窓が手前に出てクリップボードを使う。手渡しする場合だけ `--send` を省く。送信する `request.md` は依頼の一文、重要規則、識別子、パスだけとし、詳細と報告手順は同じ試行の `work.md` に置く。識別子の省略時は初回はリポジトリ名と Issue 番号、再開時は前回の一覧を使う。
+3. 送信後は [司令塔のワーカー手順](../orchestrate/SKILL.md#ワーカーに依頼する場合) に従う。再開時は `dot <Issue> --wait --timeout 0` で届いた結果だけ回収する。終了コード 3 は未完了。送信が不確かな場合は `--status` とチャットで確かめるまで再送しない。中断する場合は Dot と配下の停止を確認してから `--cancel` する。続きは `dot <Issue> --resume --message-file <補足> --send` で新しい試行を送る。分担が変わる場合は新しい識別子をすべて指定する。
 4. 分担内容と成果物を照合し、[orchestrate のワーカー手順](../orchestrate/SKILL.md#ワーカーに依頼する場合) に戻る。分担できなかった場合は理由を確認する。
 
 ### codex-bridge のワーカー
